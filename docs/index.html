@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenVoice V2 Studio — Unlimited Cloud & Local Voice Cloning</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge">🎙️</div>
+        <div>
+          <h1>OpenVoice V2 Studio</h1>
+          <p class="subtitle">Unlimited multi-lingual speech generation & zero-shot voice cloning</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span id="connectionPill" class="status-pill status-idle">Not tested</span>
+        <button id="openGuideBtn" class="btn btn-ghost" type="button">☁️ Cloud Deploy Guide</button>
+      </div>
+    </header>
+
+    <section class="card connection-card">
+      <div class="connection-row">
+        <div class="field-group flex-1">
+          <label for="backendUrl">AI Backend URL (Hugging Face Space or Local Server)</label>
+          <div class="input-with-btn">
+            <input
+              id="backendUrl"
+              type="url"
+              placeholder="https://your-username-openvoice-v2.hf.space"
+              spellcheck="false"
+            />
+            <button id="testConnBtn" class="btn btn-secondary" type="button">Test Connection</button>
+          </div>
+        </div>
+        <div class="quick-chips">
+          <span class="chip-label">Quick presets:</span>
+          <button id="useOriginBtn" class="chip-btn" type="button">Current Host</button>
+          <button id="useLocalBtn" class="chip-btn" type="button">Local (127.0.0.1:7860)</button>
+        </div>
+      </div>
+      <p id="backendMeta" class="hint-text">
+        Point this to your free Hugging Face Space URL for 24/7 online access, or run locally on port 7860.
+      </p>
+    </section>
+
+    <main class="studio-grid">
+      <!-- Left: Script & Voice Configuration -->
+      <section class="card controls-card">
+        <div class="section-header">
+          <h2>1. Script & Language</h2>
+          <div class="sample-pills" aria-label="Sample texts">
+            <button class="pill-btn" data-lang="English (US)" data-text="Hello! Welcome to OpenVoice V2 Studio. You can generate unlimited speech or clone any voice in seconds." type="button">EN Sample</button>
+            <button class="pill-btn" data-lang="Spanish" data-text="Hola! Bienvenido a OpenVoice Studio. Puedes clonar cualquier voz en segundos." type="button">ES Sample</button>
+            <button class="pill-btn" data-lang="French" data-text="Bonjour! Bienvenue dans OpenVoice Studio, votre studio vocal illimite." type="button">FR Sample</button>
+            <button class="pill-btn" data-lang="Chinese" data-text="你好！欢迎使用OpenVoice语音工作室，现在可以无限生成各种声音。" type="button">ZH Sample</button>
+            <button class="pill-btn" data-lang="Japanese" data-text="こんにちは！OpenVoiceスタジオへようこそ。好きな声をすぐにクローンできます。" type="button">JP Sample</button>
+            <button class="pill-btn" data-lang="Korean" data-text="안녕하세요! 오픈보이스 스튜디오에 오신 것을 환영합니다." type="button">KR Sample</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <div class="label-row">
+            <label for="textInput">Text to Speak</label>
+            <span id="textStats" class="muted-counter">0 chars · 0 words</span>
+          </div>
+          <textarea
+            id="textInput"
+            rows="5"
+            placeholder="Type or paste any script here..."
+          >Hello! OpenVoice V2 Studio is ready for unlimited voice generation and cloning.</textarea>
+        </div>
+
+        <div class="two-col">
+          <div class="field-group">
+            <label for="voiceSelect">Base Language & Accent</label>
+            <select id="voiceSelect">
+              <option value="English (US)">English (US)</option>
+              <option value="English (British)">English (British)</option>
+              <option value="English (Australian)">English (Australian)</option>
+              <option value="English (Indian)">English (Indian)</option>
+              <option value="English (Default)">English (Default)</option>
+              <option value="English (Newest)">English (Newest)</option>
+              <option value="Spanish">Spanish</option>
+              <option value="French">French</option>
+              <option value="Chinese">Chinese</option>
+              <option value="Japanese">Japanese</option>
+              <option value="Korean">Korean</option>
+            </select>
+          </div>
+
+          <div class="field-group">
+            <div class="label-row">
+              <label for="speedSlider">Speaking Speed</label>
+              <span id="speedValue" class="badge-value">1.00x</span>
+            </div>
+            <input id="speedSlider" type="range" min="0.5" max="1.8" step="0.05" value="1.0" />
+          </div>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="section-header">
+          <h2>2. Voice Mode</h2>
+        </div>
+
+        <div class="tabs" role="tablist">
+          <button class="tab-btn active" data-mode="builtin" role="tab" type="button">Built-in Voice</button>
+          <button class="tab-btn" data-mode="preset" role="tab" type="button">Preset Clone Voices</button>
+          <button class="tab-btn" data-mode="custom" role="tab" type="button">Clone Any Voice (Upload / Mic)</button>
+        </div>
+
+        <div id="panelBuiltin" class="tab-panel active">
+          <p class="panel-note">
+            Uses the clean MeloTTS base voice directly for the selected language & accent. Fast and ideal when you don't need voice cloning.
+          </p>
+        </div>
+
+        <div id="panelPreset" class="tab-panel">
+          <div class="field-group">
+            <label for="presetSelect">Included Reference Speakers</label>
+            <select id="presetSelect">
+              <option value="Sample Voice 1 (example_reference.mp3)">Sample Voice 1 (example_reference.mp3)</option>
+              <option value="Sample Voice 2 (demo_speaker0.mp3)">Sample Voice 2 (demo_speaker0.mp3)</option>
+              <option value="Sample Voice 3 (demo_speaker1.mp3)">Sample Voice 3 (demo_speaker1.mp3)</option>
+              <option value="Sample Voice 4 (demo_speaker2.mp3)">Sample Voice 4 (demo_speaker2.mp3)</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="panelCustom" class="tab-panel">
+          <div class="clone-box">
+            <div id="dropZone" class="drop-zone">
+              <input id="refFileInput" type="file" accept="audio/*" hidden />
+              <p class="drop-title">Drop an audio clip here or <button id="browseFileBtn" class="link-btn" type="button">browse files</button></p>
+              <p class="drop-sub">Best results: 5–30 seconds of clean speech (WAV, MP3, M4A, OGG, WebM)</p>
+            </div>
+
+            <div class="mic-bar">
+              <button id="recordBtn" class="btn btn-record" type="button">🎤 Record Microphone</button>
+              <span id="recordTimer" class="record-timer">00:00</span>
+              <button id="clearRefBtn" class="btn btn-ghost hidden" type="button">Clear Clip</button>
+            </div>
+
+            <div id="refPreviewWrap" class="ref-preview hidden">
+              <div class="label-row">
+                <span id="refFileName" class="ref-name">No reference clip selected</span>
+              </div>
+              <audio id="refPreviewAudio" controls></audio>
+            </div>
+          </div>
+        </div>
+
+        <div class="generate-bar">
+          <button id="generateBtn" class="btn btn-primary btn-lg" type="button">
+            <span id="generateSpinner" class="spinner hidden"></span>
+            <span id="generateBtnText">Generate Speech</span>
+          </button>
+        </div>
+
+        <div id="errorBox" class="alert-error hidden"></div>
+      </section>
+
+      <!-- Right: Audio Output & History -->
+      <section class="card output-card">
+        <div class="section-header">
+          <h2>3. Output & History</h2>
+          <button id="clearHistoryBtn" class="btn btn-ghost btn-sm" type="button">Clear History</button>
+        </div>
+
+        <div id="latestResult" class="latest-box empty">
+          <p class="empty-state">Your generated speech will appear here ready to play and download.</p>
+        </div>
+
+        <div id="activePlayerWrap" class="active-player hidden">
+          <div class="player-meta">
+            <strong id="activeTitle">Generated Audio</strong>
+            <span id="activeDetails" class="muted-small"></span>
+          </div>
+          <audio id="outputAudio" controls></audio>
+          <div class="player-actions">
+            <a id="downloadBtn" class="btn btn-secondary" download="openvoice_output.wav">⬇️ Download .WAV</a>
+          </div>
+        </div>
+
+        <div class="history-section">
+          <h3>Session History</h3>
+          <ul id="historyList" class="history-list">
+            <li class="history-empty">No clips generated in this session yet.</li>
+          </ul>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Cloud Deployment Guide Modal -->
+  <div id="guideModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="guideTitle">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="guideTitle">Deploy OpenVoice V2 to GitHub + Hugging Face Spaces (Free)</h2>
+        <button id="closeGuideBtn" class="btn btn-ghost btn-sm" type="button">✕</button>
+      </div>
+      <div class="modal-body">
+        <ol class="guide-steps">
+          <li>
+            <strong>Push this repository to GitHub</strong> and enable <strong>Settings → Pages → Source: GitHub Actions</strong>.
+            Your Studio Web UI becomes reachable from any browser on your phone or PC.
+          </li>
+          <li>
+            <strong>Create a free Docker Space</strong> at
+            <a href="https://huggingface.co/new-space" target="_blank" rel="noopener">huggingface.co/new-space</a>
+            (choose <em>Docker → Blank</em> and free <em>CPU basic</em>).
+          </li>
+          <li>
+            <strong>Push the code to your Space</strong> (or add <code>HF_TOKEN</code>, <code>HF_USERNAME</code>, and <code>HF_SPACE_NAME</code> in GitHub Repo Secrets to auto-sync).
+          </li>
+          <li>
+            <strong>Paste your Space URL</strong> (<code>https://YOUR-USER-openvoice-v2.hf.space</code>) into the Backend URL field above and click <strong>Test Connection</strong>!
+          </li>
+        </ol>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
