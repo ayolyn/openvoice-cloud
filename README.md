@@ -25,13 +25,13 @@ This repository gives you **both**:
 1. Create a new repository on [GitHub](https://github.com/new) (for example, `openvoice-cloud`).
 2. From this folder, push the code:
    ```bash
-   git remote add origin https://github.com/YOUR-GITHUB-USERNAME/openvoice-cloud.git
+   git remote add origin https://github.com/ayolyn/openvoice-cloud.git
    git push -u origin main
    ```
 3. Enable **GitHub Pages** for the custom Web UI:
    - Open your GitHub repo -> **Settings** -> **Pages**.
    - Under **Build and deployment -> Source**, select **GitHub Actions** (the included workflow deploys `./docs` automatically).
-   - Your Studio UI will go live at: `https://YOUR-GITHUB-USERNAME.github.io/openvoice-cloud/`
+   - Your Studio UI will go live at: `https://ayolyn.github.io/openvoice-cloud/`
 
 ### 2. Deploy the Free 24/7 AI Backend on Hugging Face Spaces
 1. Create a free account at [Hugging Face](https://huggingface.co/join) and open [Create a New Space](https://huggingface.co/new-space).
@@ -60,7 +60,7 @@ Once your Hugging Face Space finishes building (~5–10 minutes on the first bui
 `https://YOUR-HF-USERNAME-openvoice-v2.hf.space`
 
 You can now use OpenVoice anywhere in the browser:
-- Open `https://YOUR-GITHUB-USERNAME.github.io/openvoice-cloud/`, paste your Space URL into the **Backend URL** bar, and click **Test Connection**.
+- Open `https://ayolyn.github.io/openvoice-cloud/`, paste your Space URL into the **Backend URL** bar, and click **Test Connection**.
 - Or open `https://YOUR-HF-USERNAME-openvoice-v2.hf.space/studio/` directly (already pre-connected).
 - Or open `https://YOUR-HF-USERNAME-openvoice-v2.hf.space/` for the classic Gradio interface.
 
