@@ -38,6 +38,7 @@
         </div>
         <div class="quick-chips">
           <span class="chip-label">Quick presets:</span>
+          <button id="useHfCloudBtn" class="chip-btn" type="button">☁️ Free HF Cloud (24/7 Voices)</button>
           <button id="useOriginBtn" class="chip-btn" type="button">Current Host</button>
           <button id="useLocalBtn" class="chip-btn" type="button">Local (127.0.0.1:7860)</button>
         </div>
@@ -217,10 +218,10 @@
             select <em>Runtime → T4 GPU</em>, and run the single cell. Click the printed auto-connected Studio link or paste the <code>https://*.trycloudflare.com</code> URL above.
           </li>
           <li>
-            <strong>Option 3 — Hugging Face Spaces (HF PRO only):</strong>
-            Create a <em>Docker → Blank</em> Space at
+            <strong>Option 3 — Hugging Face Static Space (100% Free UI Host):</strong>
+            Create a <em>Static → Blank → Public</em> Space at
             <a href="https://huggingface.co/new-space" target="_blank" rel="noopener">huggingface.co/new-space</a>
-            and push this repo (or configure <code>HF_TOKEN</code>, <code>HF_USERNAME</code>, and <code>HF_SPACE_NAME</code> in GitHub Secrets).
+            and push this repo (<code>sdk: static</code> hosts the Studio UI connected to Free HF Cloud 24/7 for built-in voices).
           </li>
         </ol>
       </div>

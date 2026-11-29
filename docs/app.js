@@ -1,8 +1,25 @@
 (() => {
   const STORAGE_KEY = "openvoice_api_url";
+  const HF_MELO_BASE = "https://mrfakename-melotts.hf.space";
+  const HF_FREE_MODE = "hf-free";
+
+  const HF_VOICE_MAP = {
+    "English (US)": { speaker: "EN-US", lang: "EN" },
+    "English (British)": { speaker: "EN-BR", lang: "EN" },
+    "English (Australian)": { speaker: "EN-AU", lang: "EN" },
+    "English (Indian)": { speaker: "EN_INDIA", lang: "EN" },
+    "English (Default)": { speaker: "EN-Default", lang: "EN" },
+    "English (Newest)": { speaker: "EN-Default", lang: "EN" },
+    Spanish: { speaker: "ES", lang: "ES" },
+    French: { speaker: "FR", lang: "FR" },
+    Chinese: { speaker: "ZH", lang: "ZH" },
+    Japanese: { speaker: "JP", lang: "JP" },
+    Korean: { speaker: "KR", lang: "KR" },
+  };
 
   const backendUrlInput = document.getElementById("backendUrl");
   const testConnBtn = document.getElementById("testConnBtn");
+  const useHfCloudBtn = document.getElementById("useHfCloudBtn");
   const useOriginBtn = document.getElementById("useOriginBtn");
   const useLocalBtn = document.getElementById("useLocalBtn");
   const connectionPill = document.getElementById("connectionPill");
@@ -66,6 +83,10 @@
     return (raw || "").trim().replace(/\/+$/, "");
   }
 
+  function isHfFreeBackend(baseUrl) {
+    return baseUrl === HF_FREE_MODE || baseUrl === HF_MELO_BASE;
+  }
+
   function detectInitialBackendUrl() {
     const queryApi = new URLSearchParams(window.location.search).get("api");
     if (queryApi) {
@@ -76,11 +97,12 @@
       return normalizeBaseUrl(saved);
     }
     const isHttp = window.location.protocol.startsWith("http");
-    const isGitHubPages = window.location.hostname.endsWith("github.io");
-    if (isHttp && !isGitHubPages) {
+    const host = window.location.hostname;
+    const isStaticCloudHost = host.endsWith("github.io") || host.endsWith("hf.space");
+    if (isHttp && !isStaticCloudHost) {
       return normalizeBaseUrl(window.location.origin);
     }
-    return "http://127.0.0.1:7860";
+    return HF_FREE_MODE;
   }
 
   function setStatus(text, kind) {
@@ -147,12 +169,30 @@
     const baseUrl = normalizeBaseUrl(backendUrlInput.value);
     if (!baseUrl) {
       setStatus("No URL", "warn");
-      backendMeta.textContent = "Enter your Hugging Face Space URL or http://127.0.0.1:7860.";
+      backendMeta.textContent = "Enter hf-free, your Colab/Codespaces URL, or http://127.0.0.1:7860.";
       return false;
     }
 
     localStorage.setItem(STORAGE_KEY, baseUrl);
     setStatus("Checking...", "warn");
+
+    if (isHfFreeBackend(baseUrl)) {
+      try {
+        const res = await fetch(`${HF_MELO_BASE}/config`);
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        setStatus("Connected (HF Free Cloud 24/7)", "ok");
+        backendMeta.textContent =
+          "Connected to Free Hugging Face 24/7 Cloud (MeloTTS) for all 11 built-in voices. For custom Voice Cloning, connect Colab GPU, Codespaces, or Local.";
+        return true;
+      } catch (err) {
+        setStatus("HF Cloud Unreachable", "err");
+        backendMeta.textContent = `Could not reach ${HF_MELO_BASE} (${err.message}).`;
+        return false;
+      }
+    }
+
     try {
       const res = await fetch(`${baseUrl}/api/health`);
       if (!res.ok) {
@@ -309,6 +349,62 @@
     outputAudio.play().catch(() => {});
   }
 
+  async function generateViaHfFreeCloud(text, voiceLabel, speed) {
+    const mapping = HF_VOICE_MAP[voiceLabel] || HF_VOICE_MAP["English (US)"];
+    const startRes = await fetch(`${HF_MELO_BASE}/gradio_api/call/generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        data: [text, mapping.speaker, Number(speed), mapping.lang],
+      }),
+    });
+    if (!startRes.ok) {
+      throw new Error(`HF Cloud returned HTTP ${startRes.status}`);
+    }
+    const { event_id: eventId } = await startRes.json();
+    if (!eventId) {
+      throw new Error("HF Cloud did not return an event ID.");
+    }
+
+    const sseRes = await fetch(`${HF_MELO_BASE}/gradio_api/call/generate/${eventId}`);
+    if (!sseRes.ok) {
+      throw new Error(`HF Cloud stream returned HTTP ${sseRes.status}`);
+    }
+    const sseText = await sseRes.text();
+
+    let currentEvent = "";
+    let completeData = null;
+    let errorData = null;
+    for (const rawLine of sseText.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (line.startsWith("event:")) {
+        currentEvent = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        const payload = line.slice(5).trim();
+        if (currentEvent === "complete") {
+          completeData = JSON.parse(payload);
+        } else if (currentEvent === "error") {
+          errorData = payload;
+        }
+      }
+    }
+
+    if (errorData !== null) {
+      throw new Error(`HF Cloud generation error: ${errorData}`);
+    }
+    const audioInfo = Array.isArray(completeData) ? completeData[0] : null;
+    if (!audioInfo || (!audioInfo.url && !audioInfo.path)) {
+      throw new Error("HF Cloud completed without returning audio.");
+    }
+
+    const audioUrl = audioInfo.url || `${HF_MELO_BASE}/gradio_api/file=${audioInfo.path}`;
+    const audioRes = await fetch(audioUrl);
+    if (!audioRes.ok) {
+      throw new Error(`Failed to fetch generated audio (HTTP ${audioRes.status})`);
+    }
+    return audioRes.blob();
+  }
+
   async function generateSpeech() {
     showError("");
     const baseUrl = normalizeBaseUrl(backendUrlInput.value);
@@ -322,6 +418,12 @@
       showError("Please enter some text to generate speech.");
       return;
     }
+    if (isHfFreeBackend(baseUrl) && activeMode !== "builtin") {
+      showError(
+        "Free 24/7 HF Cloud supports the 11 Built-in Voices tab directly. To use Voice Cloning (Preset or Upload/Mic), switch to the 'Built-in Voice' tab OR start the free 1-Click Google Colab GPU / GitHub Codespaces / Local backend (see Cloud Deploy Guide)."
+      );
+      return;
+    }
     if (activeMode === "custom" && !customAudioBlob) {
       showError("Please upload an audio clip or record your microphone first.");
       return;
@@ -329,46 +431,54 @@
 
     localStorage.setItem(STORAGE_KEY, baseUrl);
 
-    const formData = new FormData();
-    formData.append("text", text);
-    formData.append("voice", voiceSelect.value);
-    formData.append("speed", speedSlider.value);
-
-    if (activeMode === "builtin") {
-      formData.append("preset_ref", "None (use base voice directly)");
-    } else if (activeMode === "preset") {
-      formData.append("preset_ref", presetSelect.value);
-    } else if (activeMode === "custom") {
-      formData.append("preset_ref", "None (use base voice directly)");
-      formData.append("reference_audio", customAudioBlob, customAudioFilename || "reference.wav");
-    }
-
     generateBtn.disabled = true;
     generateSpinner.classList.remove("hidden");
     generateBtnText.textContent = "Generating Speech...";
 
     try {
-      const response = await fetch(`${baseUrl}/api/tts`, {
-        method: "POST",
-        body: formData,
-      });
+      let wavBlob;
+      if (isHfFreeBackend(baseUrl)) {
+        wavBlob = await generateViaHfFreeCloud(text, voiceSelect.value, speedSlider.value);
+      } else {
+        const formData = new FormData();
+        formData.append("text", text);
+        formData.append("voice", voiceSelect.value);
+        formData.append("speed", speedSlider.value);
 
-      if (!response.ok) {
-        let errDetail = `Server returned HTTP ${response.status}`;
-        try {
-          const errJson = await response.json();
-          if (errJson.detail) errDetail = errJson.detail;
-        } catch (_) {}
-        throw new Error(errDetail);
+        if (activeMode === "builtin") {
+          formData.append("preset_ref", "None (use base voice directly)");
+        } else if (activeMode === "preset") {
+          formData.append("preset_ref", presetSelect.value);
+        } else if (activeMode === "custom") {
+          formData.append("preset_ref", "None (use base voice directly)");
+          formData.append("reference_audio", customAudioBlob, customAudioFilename || "reference.wav");
+        }
+
+        const response = await fetch(`${baseUrl}/api/tts`, {
+          method: "POST",
+          body: formData,
+        });
+
+        if (!response.ok) {
+          let errDetail = `Server returned HTTP ${response.status}`;
+          try {
+            const errJson = await response.json();
+            if (errJson.detail) errDetail = errJson.detail;
+          } catch (_) {}
+          throw new Error(errDetail);
+        }
+
+        wavBlob = await response.blob();
       }
 
-      const wavBlob = await response.blob();
       const wavUrl = URL.createObjectURL(wavBlob);
       const filename = `openvoice_${Date.now()}.wav`;
 
       const modeLabel =
         activeMode === "builtin"
-          ? "Built-in Voice"
+          ? isHfFreeBackend(baseUrl)
+            ? "Built-in Voice (HF Cloud)"
+            : "Built-in Voice"
           : activeMode === "preset"
           ? presetSelect.value.split(" (")[0]
           : `Cloned (${customAudioFilename || "custom"})`;
@@ -386,7 +496,7 @@
       sessionHistory.unshift(item);
       activateOutput(item);
       renderHistory();
-      setStatus("Connected", "ok");
+      setStatus(isHfFreeBackend(baseUrl) ? "Connected (HF Free Cloud 24/7)" : "Connected", "ok");
     } catch (err) {
       showError(`Generation failed: ${err.message}`);
     } finally {
@@ -441,6 +551,10 @@
   testConnBtn.addEventListener("click", testConnection);
   generateBtn.addEventListener("click", generateSpeech);
 
+  useHfCloudBtn.addEventListener("click", () => {
+    backendUrlInput.value = HF_FREE_MODE;
+    testConnection();
+  });
   useOriginBtn.addEventListener("click", () => {
     if (window.location.protocol.startsWith("http")) {
       backendUrlInput.value = normalizeBaseUrl(window.location.origin);
