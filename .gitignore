@@ -4,6 +4,8 @@ __pycache__/
 venv/
 outputs_v2/
 processed/
+checkpoints_v2/
+openvoice.log
 .ffmpeg_bin/
 *.wav
 .DS_Store

@@ -1,0 +1,14 @@
+{
+  "name": "OpenVoice V2 Cloud Studio",
+  "image": "mcr.microsoft.com/devcontainers/python:3.9",
+  "forwardPorts": [7860],
+  "portsAttributes": {
+    "7860": {
+      "label": "OpenVoice V2 Studio",
+      "onAutoForward": "openBrowser",
+      "visibility": "public"
+    }
+  },
+  "postCreateCommand": "bash .devcontainer/setup.sh",
+  "postStartCommand": "nohup python app.py > openvoice.log 2>&1 &"
+}

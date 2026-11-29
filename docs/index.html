@@ -25,12 +25,12 @@
     <section class="card connection-card">
       <div class="connection-row">
         <div class="field-group flex-1">
-          <label for="backendUrl">AI Backend URL (Hugging Face Space or Local Server)</label>
+          <label for="backendUrl">AI Backend URL (Codespaces, Colab Tunnel, HF Space, or Local)</label>
           <div class="input-with-btn">
             <input
               id="backendUrl"
               type="url"
-              placeholder="https://your-username-openvoice-v2.hf.space"
+              placeholder="https://your-codespace-7860.app.github.dev or https://....trycloudflare.com"
               spellcheck="false"
             />
             <button id="testConnBtn" class="btn btn-secondary" type="button">Test Connection</button>
@@ -43,7 +43,7 @@
         </div>
       </div>
       <p id="backendMeta" class="hint-text">
-        Point this to your free Hugging Face Space URL for 24/7 online access, or run locally on port 7860.
+        Point this to a free GitHub Codespace, Google Colab T4 GPU tunnel, Hugging Face Space (PRO), or local port 7860.
       </p>
     </section>
 
@@ -201,25 +201,26 @@
     <div class="modal-backdrop"></div>
     <div class="modal-card">
       <div class="modal-header">
-        <h2 id="guideTitle">Deploy OpenVoice V2 to GitHub + Hugging Face Spaces (Free)</h2>
+        <h2 id="guideTitle">Free Cloud Backends for OpenVoice V2 Studio</h2>
         <button id="closeGuideBtn" class="btn btn-ghost btn-sm" type="button">✕</button>
       </div>
       <div class="modal-body">
         <ol class="guide-steps">
           <li>
-            <strong>Push this repository to GitHub</strong> and enable <strong>Settings → Pages → Source: GitHub Actions</strong>.
-            Your Studio Web UI becomes reachable from any browser on your phone or PC.
+            <strong>Option 1 — GitHub Codespaces (100% Free Cloud VM):</strong>
+            Open <a href="https://github.com/ayolyn/openvoice-cloud" target="_blank" rel="noopener">github.com/ayolyn/openvoice-cloud</a>,
+            click <strong>&lt;&gt; Code → Codespaces → Create codespace on main</strong>, wait for setup (~3–5 min), then open the forwarded port <code>7860</code> URL (add <code>/studio/</code> or paste the URL above).
           </li>
           <li>
-            <strong>Create a free Docker Space</strong> at
+            <strong>Option 2 — Google Colab Free T4 GPU (Fastest):</strong>
+            Open <a href="https://colab.research.google.com/github/ayolyn/openvoice-cloud/blob/main/OpenVoice_Colab_GPU.ipynb" target="_blank" rel="noopener">OpenVoice_Colab_GPU.ipynb in Colab</a>,
+            select <em>Runtime → T4 GPU</em>, and run the single cell. Click the printed auto-connected Studio link or paste the <code>https://*.trycloudflare.com</code> URL above.
+          </li>
+          <li>
+            <strong>Option 3 — Hugging Face Spaces (HF PRO only):</strong>
+            Create a <em>Docker → Blank</em> Space at
             <a href="https://huggingface.co/new-space" target="_blank" rel="noopener">huggingface.co/new-space</a>
-            (choose <em>Docker → Blank</em> and free <em>CPU basic</em>).
-          </li>
-          <li>
-            <strong>Push the code to your Space</strong> (or add <code>HF_TOKEN</code>, <code>HF_USERNAME</code>, and <code>HF_SPACE_NAME</code> in GitHub Repo Secrets to auto-sync).
-          </li>
-          <li>
-            <strong>Paste your Space URL</strong> (<code>https://YOUR-USER-openvoice-v2.hf.space</code>) into the Backend URL field above and click <strong>Test Connection</strong>!
+            and push this repo (or configure <code>HF_TOKEN</code>, <code>HF_USERNAME</code>, and <code>HF_SPACE_NAME</code> in GitHub Secrets).
           </li>
         </ol>
       </div>
