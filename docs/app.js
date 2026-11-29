@@ -1,7 +1,15 @@
 (() => {
   const STORAGE_KEY = "openvoice_api_url";
   const HF_MELO_BASE = "https://mrfakename-melotts.hf.space";
+  const HF_CLONE_BASE = "https://kevinwang676-openvoice-v2.hf.space";
   const HF_FREE_MODE = "hf-free";
+
+  const PRESET_FILE_MAP = {
+    "Sample Voice 1 (example_reference.mp3)": "resources/example_reference.mp3",
+    "Sample Voice 2 (demo_speaker0.mp3)": "resources/demo_speaker0.mp3",
+    "Sample Voice 3 (demo_speaker1.mp3)": "resources/demo_speaker1.mp3",
+    "Sample Voice 4 (demo_speaker2.mp3)": "resources/demo_speaker2.mp3",
+  };
 
   const HF_VOICE_MAP = {
     "English (US)": { speaker: "EN-US", lang: "EN" },
@@ -30,6 +38,7 @@
   const voiceSelect = document.getElementById("voiceSelect");
   const speedSlider = document.getElementById("speedSlider");
   const speedValue = document.getElementById("speedValue");
+  const emotionSelect = document.getElementById("emotionSelect");
   const presetSelect = document.getElementById("presetSelect");
 
   const tabBtns = document.querySelectorAll(".tab-btn");
@@ -184,7 +193,7 @@
         }
         setStatus("Connected (HF Free Cloud 24/7)", "ok");
         backendMeta.textContent =
-          "Connected to Free Hugging Face 24/7 Cloud (MeloTTS) for all 11 built-in voices. For custom Voice Cloning, connect Colab GPU, Codespaces, or Local.";
+          "Connected to Free 24/7 Hugging Face Cloud (MeloTTS + OpenVoice V2 Voice Cloner) — all 11 built-in voices AND zero-shot Voice Cloning are ready!";
         return true;
       } catch (err) {
         setStatus("HF Cloud Unreachable", "err");
@@ -405,6 +414,65 @@
     return audioRes.blob();
   }
 
+  async function generateCloneViaHfFreeCloud(text, voiceLabel, emotionStyle, refBlob, refFilename) {
+    const uploadFd = new FormData();
+    uploadFd.append("files", refBlob, refFilename || "reference.mp3");
+
+    const upRes = await fetch(`${HF_CLONE_BASE}/upload`, {
+      method: "POST",
+      body: uploadFd,
+    });
+    if (!upRes.ok) {
+      throw new Error(`Reference audio upload failed (HTTP ${upRes.status})`);
+    }
+    const uploadedPaths = await upRes.json();
+    const serverPath = Array.isArray(uploadedPaths) ? uploadedPaths[0] : null;
+    if (!serverPath) {
+      throw new Error("Voice cloner did not return an uploaded file path.");
+    }
+
+    const fileObj = { name: serverPath, data: null, is_file: true };
+    let fnIndex = 0;
+    let payloadData = [text, fileObj, emotionStyle || "default"];
+
+    if (voiceLabel === "Chinese") {
+      fnIndex = 1;
+      payloadData = [text, fileObj];
+    } else if (voiceLabel === "French") {
+      fnIndex = 2;
+      payloadData = [text, fileObj, "法语 (法国)-Denise-女"];
+    } else if (voiceLabel === "Japanese") {
+      fnIndex = 2;
+      payloadData = [text, fileObj, "日语 (日本)-Nanami-女"];
+    } else if (voiceLabel === "Korean") {
+      fnIndex = 2;
+      payloadData = [text, fileObj, "韩语 (韩国)-Sun-Hi-女"];
+    }
+
+    const predRes = await fetch(`${HF_CLONE_BASE}/run/predict`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fn_index: fnIndex, data: payloadData }),
+    });
+    if (!predRes.ok) {
+      throw new Error(`Voice cloning server returned HTTP ${predRes.status}`);
+    }
+    const predJson = await predRes.json();
+    if (predJson.error) {
+      throw new Error(`Voice cloning error: ${predJson.error}`);
+    }
+    const outInfo = Array.isArray(predJson.data) ? predJson.data[0] : null;
+    if (!outInfo || !outInfo.name) {
+      throw new Error("Voice cloner completed without returning audio.");
+    }
+
+    const wavRes = await fetch(`${HF_CLONE_BASE}/file=${outInfo.name}`);
+    if (!wavRes.ok) {
+      throw new Error(`Failed to download cloned audio (HTTP ${wavRes.status})`);
+    }
+    return wavRes.blob();
+  }
+
   async function generateSpeech() {
     showError("");
     const baseUrl = normalizeBaseUrl(backendUrlInput.value);
@@ -418,12 +486,6 @@
       showError("Please enter some text to generate speech.");
       return;
     }
-    if (isHfFreeBackend(baseUrl) && activeMode !== "builtin") {
-      showError(
-        "Free 24/7 HF Cloud supports the 11 Built-in Voices tab directly. To use Voice Cloning (Preset or Upload/Mic), switch to the 'Built-in Voice' tab OR start the free 1-Click Google Colab GPU / GitHub Codespaces / Local backend (see Cloud Deploy Guide)."
-      );
-      return;
-    }
     if (activeMode === "custom" && !customAudioBlob) {
       showError("Please upload an audio clip or record your microphone first.");
       return;
@@ -433,12 +495,40 @@
 
     generateBtn.disabled = true;
     generateSpinner.classList.remove("hidden");
-    generateBtnText.textContent = "Generating Speech...";
+    generateBtnText.textContent =
+      activeMode === "builtin" ? "Generating Speech..." : "Cloning Voice (takes ~5–20s)...";
 
     try {
       let wavBlob;
       if (isHfFreeBackend(baseUrl)) {
-        wavBlob = await generateViaHfFreeCloud(text, voiceSelect.value, speedSlider.value);
+        if (activeMode === "builtin") {
+          wavBlob = await generateViaHfFreeCloud(text, voiceSelect.value, speedSlider.value);
+        } else if (activeMode === "preset") {
+          const presetPath = PRESET_FILE_MAP[presetSelect.value];
+          if (!presetPath) {
+            throw new Error("Selected preset sample audio was not found.");
+          }
+          const presetRes = await fetch(presetPath);
+          if (!presetRes.ok) {
+            throw new Error(`Could not load preset clip ${presetPath} (HTTP ${presetRes.status})`);
+          }
+          const presetBlob = await presetRes.blob();
+          wavBlob = await generateCloneViaHfFreeCloud(
+            text,
+            voiceSelect.value,
+            emotionSelect ? emotionSelect.value : "default",
+            presetBlob,
+            presetPath.split("/").pop()
+          );
+        } else {
+          wavBlob = await generateCloneViaHfFreeCloud(
+            text,
+            voiceSelect.value,
+            emotionSelect ? emotionSelect.value : "default",
+            customAudioBlob,
+            customAudioFilename || "reference.mp3"
+          );
+        }
       } else {
         const formData = new FormData();
         formData.append("text", text);
