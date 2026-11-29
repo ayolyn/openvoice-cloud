@@ -25,6 +25,15 @@
     "🎬 Storyteller — Soft Whisper Female (Nicole)": "af_nicole",
   };
 
+  const KOKORO_ENGLISH_MAP = {
+    "English (US)": "am_adam",
+    "English (British)": "bm_george",
+    "English (Australian)": "bm_lewis",
+    "English (Indian)": "am_michael",
+    "English (Default)": "af_heart",
+    "English (Newest)": "am_fenrir",
+  };
+
   const HF_VOICE_MAP = {
     "English (US)": { speaker: "EN-US", lang: "EN" },
     "English (British)": { speaker: "EN-BR", lang: "EN" },
@@ -83,6 +92,7 @@
   const generateBtn = document.getElementById("generateBtn");
   const generateSpinner = document.getElementById("generateSpinner");
   const generateBtnText = document.getElementById("generateBtnText");
+  const stopGenBtn = document.getElementById("stopGenBtn");
   const errorBox = document.getElementById("errorBox");
 
   const latestResult = document.getElementById("latestResult");
@@ -99,7 +109,8 @@
   const closeGuideBtn = document.getElementById("closeGuideBtn");
   const modalBackdrop = guideModal.querySelector(".modal-backdrop");
 
-  let activeMode = "builtin";
+  let activeMode = "preset";
+  let cancelRequested = false;
   let customAudioBlob = null;
   let customAudioFilename = null;
   let customPreviewUrl = null;
@@ -913,7 +924,7 @@
     return audioRes.blob();
   }
 
-  async function generateCloneViaHfFreeCloud(text, voiceLabel, emotionStyle, refBlob, refFilename) {
+  async function uploadRefToOpenVoiceSpace(refBlob, refFilename) {
     const uploadFd = new FormData();
     uploadFd.append("files", refBlob, refFilename || "reference.wav");
 
@@ -929,8 +940,11 @@
     if (!serverPath) {
       throw new Error("Voice cloner did not return an uploaded file path.");
     }
+    return { name: serverPath, data: null, is_file: true };
+  }
 
-    const fileObj = { name: serverPath, data: null, is_file: true };
+  async function generateCloneViaHfFreeCloud(text, voiceLabel, emotionStyle, refBlob, refFilename, cachedFileObj = null) {
+    const fileObj = cachedFileObj || (await uploadRefToOpenVoiceSpace(refBlob, refFilename));
     let fnIndex = 0;
     let payloadData = [text, fileObj, emotionStyle || "default"];
 
@@ -972,6 +986,151 @@
     return wavRes.blob();
   }
 
+  function splitTextIntoSentenceChunks(text, maxChars = 220) {
+    const clean = String(text || "").replace(/\s+/g, " ").trim();
+    if (!clean) return [];
+
+    const rawSentences = clean.split(/(?<=[.!?。！？;；])\s+/);
+    const atomicPieces = [];
+
+    const pushWrappedWords = (segment) => {
+      if (segment.length <= maxChars) {
+        atomicPieces.push(segment);
+        return;
+      }
+      const words = segment.split(/\s+/);
+      let cur = "";
+      for (const word of words) {
+        if (!cur) {
+          cur = word;
+        } else if (cur.length + 1 + word.length <= maxChars) {
+          cur += ` ${word}`;
+        } else {
+          atomicPieces.push(cur);
+          cur = word;
+        }
+      }
+      if (cur) atomicPieces.push(cur);
+    };
+
+    for (const sentence of rawSentences) {
+      const s = sentence.trim();
+      if (!s) continue;
+      if (s.length <= maxChars) {
+        atomicPieces.push(s);
+      } else {
+        const clauses = s.split(/(?<=[,，:：—\-])\s+/);
+        for (const clause of clauses) {
+          const c = clause.trim();
+          if (c) pushWrappedWords(c);
+        }
+      }
+    }
+
+    const chunks = [];
+    let current = "";
+    for (const piece of atomicPieces) {
+      if (!current) {
+        current = piece;
+      } else if (current.length + 1 + piece.length <= maxChars) {
+        current += ` ${piece}`;
+      } else {
+        chunks.push(current);
+        current = piece;
+      }
+    }
+    if (current) chunks.push(current);
+    return chunks;
+  }
+
+  async function concatenateAudioBlobs(blobs, pauseSec = 0.14) {
+    if (blobs.length === 1) {
+      return blobs[0];
+    }
+    const ctx = getAudioContext();
+    const decodedBuffers = [];
+    for (const blob of blobs) {
+      decodedBuffers.push(await ctx.decodeAudioData(await blob.arrayBuffer()));
+    }
+
+    const targetSr = decodedBuffers[0].sampleRate;
+    let maxChannels = 1;
+    let totalDuration = 0;
+    for (let i = 0; i < decodedBuffers.length; i += 1) {
+      const buf = decodedBuffers[i];
+      if (buf.numberOfChannels > maxChannels) maxChannels = Math.min(2, buf.numberOfChannels);
+      totalDuration += buf.duration + (i < decodedBuffers.length - 1 ? pauseSec : 0);
+    }
+
+    const totalFrames = Math.max(1, Math.ceil(totalDuration * targetSr));
+    const offCtx = new OfflineAudioContext(maxChannels, totalFrames, targetSr);
+    let cursor = 0;
+    for (let i = 0; i < decodedBuffers.length; i += 1) {
+      const buf = decodedBuffers[i];
+      const src = offCtx.createBufferSource();
+      src.buffer = buf;
+      src.connect(offCtx.destination);
+      src.start(cursor);
+      cursor += buf.duration + pauseSec;
+    }
+
+    const rendered = await offCtx.startRendering();
+    return encodeWavFromAudioBuffer(rendered);
+  }
+
+  async function synthesizeChunks(chunks, synthOneFn, concurrency = 2) {
+    cancelRequested = false;
+    if (chunks.length > 1 && stopGenBtn) {
+      stopGenBtn.disabled = false;
+      stopGenBtn.textContent = "⏹ Stop & Keep Audio So Far";
+      stopGenBtn.classList.remove("hidden");
+    }
+
+    const results = new Array(chunks.length).fill(null);
+    let doneCount = 0;
+
+    try {
+      for (let i = 0; i < chunks.length; i += concurrency) {
+        if (cancelRequested) break;
+        const batchIndices = [];
+        for (let j = i; j < Math.min(i + concurrency, chunks.length); j += 1) {
+          batchIndices.push(j);
+        }
+
+        await Promise.all(
+          batchIndices.map(async (idx) => {
+            const blob = await synthOneFn(chunks[idx], idx);
+            results[idx] = blob;
+            doneCount += 1;
+            const pct = Math.round((doneCount / chunks.length) * 100);
+            generateBtnText.textContent =
+              chunks.length > 1
+                ? `Synthesizing Part ${doneCount} / ${chunks.length} (${pct}%)...`
+                : "Generating Speech...";
+          })
+        );
+      }
+    } finally {
+      if (stopGenBtn) {
+        stopGenBtn.classList.add("hidden");
+      }
+    }
+
+    const completed = [];
+    for (let i = 0; i < results.length; i += 1) {
+      if (results[i]) completed.push(results[i]);
+      else break;
+    }
+    if (completed.length === 0) {
+      throw new Error("Generation cancelled before the first segment finished.");
+    }
+    return {
+      wavBlob: await concatenateAudioBlobs(completed, 0.14),
+      completedCount: completed.length,
+      totalCount: chunks.length,
+    };
+  }
+
   function pickClosestDeepKokoroVoice(medianF0, requestedVoice) {
     if (KOKORO_VOICE_MAP[requestedVoice]) {
       return KOKORO_VOICE_MAP[requestedVoice];
@@ -1008,7 +1167,9 @@
     generateBtn.disabled = true;
     generateSpinner.classList.remove("hidden");
     generateBtnText.textContent =
-      activeMode === "builtin" ? "Generating Speech..." : "Analyzing Reference & Cloning Voice...";
+      activeMode === "builtin" ? "Preparing Speech..." : "Analyzing Reference & Preparing Voice...";
+
+    let partialNote = "";
 
     try {
       let wavBlob;
@@ -1038,11 +1199,28 @@
       }
 
       if (isHfFreeBackend(baseUrl)) {
+        const chunks = splitTextIntoSentenceChunks(text, 220);
+        if (chunks.length === 0) {
+          throw new Error("Please enter readable text to synthesize.");
+        }
+
+        let chunkSynthFn;
+        let concurrency = 2;
+
         if (activeMode === "builtin") {
-          if (KOKORO_VOICE_MAP[voiceVal]) {
-            wavBlob = await generateViaKokoroCloud(text, KOKORO_VOICE_MAP[voiceVal], speedSlider.value);
+          const kokoroVoice = KOKORO_VOICE_MAP[voiceVal] || KOKORO_ENGLISH_MAP[voiceVal];
+          if (kokoroVoice) {
+            chunkSynthFn = (chunkText) =>
+              generateViaKokoroCloud(chunkText, kokoroVoice, speedSlider.value);
           } else {
-            wavBlob = await generateViaHfFreeCloud(text, voiceVal, speedSlider.value);
+            concurrency = 1;
+            chunkSynthFn = async (chunkText) => {
+              try {
+                return await generateViaHfFreeCloud(chunkText, voiceVal, speedSlider.value);
+              } catch (_) {
+                return generateViaKokoroCloud(chunkText, "am_adam", speedSlider.value);
+              }
+            };
           }
         } else {
           const isCinematicPreset =
@@ -1050,31 +1228,48 @@
           const isDeepMaleRef = refProfile && refProfile.medianF0 > 55 && refProfile.medianF0 < 155;
 
           if (isEnglishOrStoryteller && (isCinematicPreset || isDeepMaleRef || KOKORO_VOICE_MAP[voiceVal])) {
-            generateBtnText.textContent = "Synthesizing Deep Narrator Voice...";
             const targetKokoro = pickClosestDeepKokoroVoice(
               refProfile ? refProfile.medianF0 : 119,
               voiceVal
             );
-            try {
-              wavBlob = await generateViaKokoroCloud(text, targetKokoro, speedSlider.value);
-            } catch (_) {
-              wavBlob = await generateCloneViaHfFreeCloud(
-                text,
-                voiceVal,
-                emotionSelect ? emotionSelect.value : "default",
-                refProfile.cleanedBlob,
-                refProfile.cleanedFilename
-              );
-            }
+            chunkSynthFn = async (chunkText) => {
+              try {
+                return await generateViaKokoroCloud(chunkText, targetKokoro, speedSlider.value);
+              } catch (_) {
+                return generateCloneViaHfFreeCloud(
+                  chunkText,
+                  voiceVal,
+                  emotionSelect ? emotionSelect.value : "default",
+                  refProfile.cleanedBlob,
+                  refProfile.cleanedFilename
+                );
+              }
+            };
           } else {
-            wavBlob = await generateCloneViaHfFreeCloud(
-              text,
-              voiceVal,
-              emotionSelect ? emotionSelect.value : "default",
+            concurrency = 1;
+            const cachedUpload = await uploadRefToOpenVoiceSpace(
               refProfile.cleanedBlob,
               refProfile.cleanedFilename
             );
+            chunkSynthFn = (chunkText) =>
+              generateCloneViaHfFreeCloud(
+                chunkText,
+                voiceVal,
+                emotionSelect ? emotionSelect.value : "default",
+                refProfile.cleanedBlob,
+                refProfile.cleanedFilename,
+                cachedUpload
+              );
           }
+        }
+
+        if (chunks.length > 1) {
+          generateBtnText.textContent = `Synthesizing Part 0 / ${chunks.length} (0%)...`;
+        }
+        const synthRes = await synthesizeChunks(chunks, chunkSynthFn, concurrency);
+        wavBlob = synthRes.wavBlob;
+        if (synthRes.completedCount < synthRes.totalCount) {
+          partialNote = ` (Partial ${synthRes.completedCount}/${synthRes.totalCount})`;
         }
       } else {
         const formData = new FormData();
@@ -1127,11 +1322,11 @@
 
       const bgmSuffix = bgmToggle && bgmToggle.checked ? " + BGM" : "";
       const modeLabel =
-        activeMode === "builtin"
+        (activeMode === "builtin"
           ? `${KOKORO_VOICE_MAP[voiceVal] ? "Storyteller" : "Built-in"} Voice${bgmSuffix}`
           : activeMode === "preset"
           ? `${presetSelect.value.split(" (")[0]}${bgmSuffix}`
-          : `Cloned (${customAudioFilename || "custom"})${bgmSuffix}`;
+          : `Cloned (${customAudioFilename || "custom"})${bgmSuffix}`) + partialNote;
 
       const item = {
         url: wavUrl,
@@ -1211,6 +1406,13 @@
   clearRefBtn.addEventListener("click", clearReferenceClip);
   testConnBtn.addEventListener("click", testConnection);
   generateBtn.addEventListener("click", generateSpeech);
+  if (stopGenBtn) {
+    stopGenBtn.addEventListener("click", () => {
+      cancelRequested = true;
+      stopGenBtn.disabled = true;
+      stopGenBtn.textContent = "Finishing current part...";
+    });
+  }
 
   useHfCloudBtn.addEventListener("click", () => {
     backendUrlInput.value = HF_FREE_MODE;

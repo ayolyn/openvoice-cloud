@@ -86,7 +86,7 @@
               <option value="English (Default)">English (Default)</option>
               <option value="English (Newest)">English (Newest)</option>
               <option value="🎬 Storyteller — Deep Dramatic Male (Fenrir)">🎬 Storyteller — Deep Dramatic Male (Fenrir)</option>
-              <option value="🎬 Storyteller — Classic Narrator Male (Adam)">🎬 Storyteller — Classic Narrator Male (Adam)</option>
+              <option value="🎬 Storyteller — Classic Narrator Male (Adam)" selected>🎬 Storyteller — Classic Narrator Male (Adam)</option>
               <option value="🎬 Storyteller — Warm Authoritative Male (Michael)">🎬 Storyteller — Warm Authoritative Male (Michael)</option>
               <option value="🎬 Storyteller — Deep Movie Trailer Male (Onyx)">🎬 Storyteller — Deep Movie Trailer Male (Onyx)</option>
               <option value="🎬 Storyteller — British Documentary Male (George)">🎬 Storyteller — British Documentary Male (George)</option>
@@ -117,8 +117,8 @@
         </div>
 
         <div class="tabs" role="tablist">
-          <button class="tab-btn active" data-mode="builtin" role="tab" type="button">Built-in Voice</button>
-          <button class="tab-btn" data-mode="preset" role="tab" type="button">Preset Clone Voices</button>
+          <button class="tab-btn" data-mode="builtin" role="tab" type="button">Built-in Voice</button>
+          <button class="tab-btn active" data-mode="preset" role="tab" type="button">Preset Clone Voices</button>
           <button class="tab-btn" data-mode="custom" role="tab" type="button">Clone Any Voice (Upload / Mic)</button>
         </div>
 
@@ -135,13 +135,13 @@
           </select>
         </div>
 
-        <div id="panelBuiltin" class="tab-panel active">
+        <div id="panelBuiltin" class="tab-panel">
           <p class="panel-note">
-            Uses the clean MeloTTS base voice directly for the selected language & accent. Fast and ideal when you don't need voice cloning.
+            Uses the clean neural voice directly for the selected language & accent. Fast and ideal when you don't need voice cloning.
           </p>
         </div>
 
-        <div id="panelPreset" class="tab-panel">
+        <div id="panelPreset" class="tab-panel active">
           <div class="field-group">
             <label for="presetSelect">Included Reference Speakers</label>
             <select id="presetSelect">
@@ -184,10 +184,10 @@
             <span>🎙️ Auto-Match Reference Voice Pitch, Deep Chest Resonance &amp; EQ</span>
           </label>
           <label class="checkbox-row" for="bgmToggle">
-            <input id="bgmToggle" type="checkbox" />
+            <input id="bgmToggle" type="checkbox" checked />
             <span>🎵 Add Cinematic Suspense Background Effect (like your sample audio)</span>
           </label>
-          <div id="bgmVolumeRow" class="field-group hidden" style="margin-top: 8px;">
+          <div id="bgmVolumeRow" class="field-group" style="margin-top: 8px;">
             <div class="label-row">
               <label for="bgmVolume">Background Effect Volume</label>
               <span id="bgmVolumeValue" class="badge-value">22%</span>
@@ -196,11 +196,12 @@
           </div>
         </div>
 
-        <div class="generate-bar">
+        <div class="generate-bar" style="display: flex; flex-direction: column; gap: 10px;">
           <button id="generateBtn" class="btn btn-primary btn-lg" type="button">
             <span id="generateSpinner" class="spinner hidden"></span>
             <span id="generateBtnText">Generate Speech</span>
           </button>
+          <button id="stopGenBtn" class="btn btn-record hidden" type="button">⏹ Stop &amp; Keep Audio So Far</button>
         </div>
 
         <div id="errorBox" class="alert-error hidden"></div>
