@@ -1088,6 +1088,22 @@
 
     const results = new Array(chunks.length).fill(null);
     let doneCount = 0;
+    let firstError = null;
+
+    const synthWithRetry = async (chunkText, idx) => {
+      let lastErr = null;
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
+        try {
+          return await synthOneFn(chunkText, idx);
+        } catch (err) {
+          lastErr = err;
+          if (attempt < 3 && !cancelRequested) {
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+          }
+        }
+      }
+      throw lastErr;
+    };
 
     try {
       for (let i = 0; i < chunks.length; i += concurrency) {
@@ -1099,14 +1115,19 @@
 
         await Promise.all(
           batchIndices.map(async (idx) => {
-            const blob = await synthOneFn(chunks[idx], idx);
-            results[idx] = blob;
-            doneCount += 1;
-            const pct = Math.round((doneCount / chunks.length) * 100);
-            generateBtnText.textContent =
-              chunks.length > 1
-                ? `Synthesizing Part ${doneCount} / ${chunks.length} (${pct}%)...`
-                : "Generating Speech...";
+            try {
+              const blob = await synthWithRetry(chunks[idx], idx);
+              results[idx] = blob;
+              doneCount += 1;
+              const pct = Math.round((doneCount / chunks.length) * 100);
+              generateBtnText.textContent =
+                chunks.length > 1
+                  ? `Synthesizing Part ${doneCount} / ${chunks.length} (${pct}%)...`
+                  : "Generating Speech...";
+            } catch (err) {
+              if (!firstError) firstError = err;
+              cancelRequested = true;
+            }
           })
         );
       }
@@ -1122,7 +1143,7 @@
       else break;
     }
     if (completed.length === 0) {
-      throw new Error("Generation cancelled before the first segment finished.");
+      throw firstError || new Error("Generation cancelled before the first segment finished.");
     }
     return {
       wavBlob: await concatenateAudioBlobs(completed, 0.14),
@@ -1199,7 +1220,7 @@
       }
 
       if (isHfFreeBackend(baseUrl)) {
-        const chunks = splitTextIntoSentenceChunks(text, 220);
+        const chunks = splitTextIntoSentenceChunks(text, 280);
         if (chunks.length === 0) {
           throw new Error("Please enter readable text to synthesize.");
         }
@@ -1268,8 +1289,11 @@
         }
         const synthRes = await synthesizeChunks(chunks, chunkSynthFn, concurrency);
         wavBlob = synthRes.wavBlob;
-        if (synthRes.completedCount < synthRes.totalCount) {
-          partialNote = ` (Partial ${synthRes.completedCount}/${synthRes.totalCount})`;
+        if (synthRes.totalCount > 1) {
+          partialNote =
+            synthRes.completedCount < synthRes.totalCount
+              ? ` [Partial ${synthRes.completedCount}/${synthRes.totalCount} parts]`
+              : ` [${synthRes.totalCount} parts]`;
         }
       } else {
         const formData = new FormData();
