@@ -85,6 +85,14 @@
               <option value="English (Indian)">English (Indian)</option>
               <option value="English (Default)">English (Default)</option>
               <option value="English (Newest)">English (Newest)</option>
+              <option value="🎬 Storyteller — Deep Dramatic Male (Fenrir)">🎬 Storyteller — Deep Dramatic Male (Fenrir)</option>
+              <option value="🎬 Storyteller — Classic Narrator Male (Adam)">🎬 Storyteller — Classic Narrator Male (Adam)</option>
+              <option value="🎬 Storyteller — Warm Authoritative Male (Michael)">🎬 Storyteller — Warm Authoritative Male (Michael)</option>
+              <option value="🎬 Storyteller — Deep Movie Trailer Male (Onyx)">🎬 Storyteller — Deep Movie Trailer Male (Onyx)</option>
+              <option value="🎬 Storyteller — British Documentary Male (George)">🎬 Storyteller — British Documentary Male (George)</option>
+              <option value="🎬 Storyteller — British Audiobook Male (Fable)">🎬 Storyteller — British Audiobook Male (Fable)</option>
+              <option value="🎬 Storyteller — Expressive Female (Heart)">🎬 Storyteller — Expressive Female (Heart)</option>
+              <option value="🎬 Storyteller — Soft Whisper Female (Nicole)">🎬 Storyteller — Soft Whisper Female (Nicole)</option>
               <option value="Spanish">Spanish</option>
               <option value="French">French</option>
               <option value="Chinese">Chinese</option>
@@ -137,6 +145,7 @@
           <div class="field-group">
             <label for="presetSelect">Included Reference Speakers</label>
             <select id="presetSelect">
+              <option value="🎬 Cinematic Storyteller (Deep Narrator)" selected>🎬 Cinematic Storyteller (Deep Narrator)</option>
               <option value="Sample Voice 1 (example_reference.mp3)">Sample Voice 1 (example_reference.mp3)</option>
               <option value="Sample Voice 2 (demo_speaker0.mp3)">Sample Voice 2 (demo_speaker0.mp3)</option>
               <option value="Sample Voice 3 (demo_speaker1.mp3)">Sample Voice 3 (demo_speaker1.mp3)</option>
@@ -165,6 +174,25 @@
               </div>
               <audio id="refPreviewAudio" controls></audio>
             </div>
+          </div>
+        </div>
+
+        <div class="fx-box">
+          <div class="fx-title">🎬 Background Atmosphere &amp; Voice Style Matching</div>
+          <label class="checkbox-row" for="deepMatchToggle">
+            <input id="deepMatchToggle" type="checkbox" checked />
+            <span>🎙️ Auto-Match Reference Voice Pitch, Deep Chest Resonance &amp; EQ</span>
+          </label>
+          <label class="checkbox-row" for="bgmToggle">
+            <input id="bgmToggle" type="checkbox" />
+            <span>🎵 Add Cinematic Suspense Background Effect (like your sample audio)</span>
+          </label>
+          <div id="bgmVolumeRow" class="field-group hidden" style="margin-top: 8px;">
+            <div class="label-row">
+              <label for="bgmVolume">Background Effect Volume</label>
+              <span id="bgmVolumeValue" class="badge-value">22%</span>
+            </div>
+            <input id="bgmVolume" type="range" min="0.05" max="0.55" step="0.01" value="0.22" />
           </div>
         </div>
 

@@ -110,6 +110,7 @@ VOICE_OPTIONS = {
 
 PRESET_REFERENCES = {
     "None (use base voice directly)": None,
+    "🎬 Cinematic Storyteller (Deep Narrator)": str(RESOURCES_DIR / "cinematic_storyteller.mp3"),
     "Sample Voice 1 (example_reference.mp3)": str(RESOURCES_DIR / "example_reference.mp3"),
     "Sample Voice 2 (demo_speaker0.mp3)": str(RESOURCES_DIR / "demo_speaker0.mp3"),
     "Sample Voice 3 (demo_speaker1.mp3)": str(RESOURCES_DIR / "demo_speaker1.mp3"),
@@ -190,7 +191,10 @@ def generate_speech(
     if not text or not text.strip():
         raise ValueError("Please enter some text to generate speech.")
     if voice_label not in VOICE_OPTIONS:
-        raise ValueError(f"Unsupported voice '{voice_label}'. Choose one of: {', '.join(VOICE_OPTIONS.keys())}")
+        if voice_label.startswith("🎬 Storyteller"):
+            voice_label = "English (British)" if "British" in voice_label else "English (US)"
+        else:
+            raise ValueError(f"Unsupported voice '{voice_label}'. Choose one of: {', '.join(VOICE_OPTIONS.keys())}")
 
     speed_clamped = max(0.5, min(1.8, float(speed)))
     language, speaker_name, se_key = VOICE_OPTIONS[voice_label]

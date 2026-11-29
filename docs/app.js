@@ -2,13 +2,27 @@
   const STORAGE_KEY = "openvoice_api_url";
   const HF_MELO_BASE = "https://mrfakename-melotts.hf.space";
   const HF_CLONE_BASE = "https://kevinwang676-openvoice-v2.hf.space";
+  const HF_KOKORO_BASE = "https://pendrokar-kokoro-tts.hf.space";
   const HF_FREE_MODE = "hf-free";
+  const CINEMATIC_PRESET_KEY = "🎬 Cinematic Storyteller (Deep Narrator)";
 
   const PRESET_FILE_MAP = {
+    "🎬 Cinematic Storyteller (Deep Narrator)": "resources/cinematic_storyteller.mp3",
     "Sample Voice 1 (example_reference.mp3)": "resources/example_reference.mp3",
     "Sample Voice 2 (demo_speaker0.mp3)": "resources/demo_speaker0.mp3",
     "Sample Voice 3 (demo_speaker1.mp3)": "resources/demo_speaker1.mp3",
     "Sample Voice 4 (demo_speaker2.mp3)": "resources/demo_speaker2.mp3",
+  };
+
+  const KOKORO_VOICE_MAP = {
+    "🎬 Storyteller — Deep Dramatic Male (Fenrir)": "am_fenrir",
+    "🎬 Storyteller — Classic Narrator Male (Adam)": "am_adam",
+    "🎬 Storyteller — Warm Authoritative Male (Michael)": "am_michael",
+    "🎬 Storyteller — Deep Movie Trailer Male (Onyx)": "am_onyx",
+    "🎬 Storyteller — British Documentary Male (George)": "bm_george",
+    "🎬 Storyteller — British Audiobook Male (Fable)": "bm_fable",
+    "🎬 Storyteller — Expressive Female (Heart)": "af_heart",
+    "🎬 Storyteller — Soft Whisper Female (Nicole)": "af_nicole",
   };
 
   const HF_VOICE_MAP = {
@@ -25,6 +39,8 @@
     Korean: { speaker: "KR", lang: "KR" },
   };
 
+  const BAND_FREQS = [110, 250, 1200, 3200, 7000];
+
   const backendUrlInput = document.getElementById("backendUrl");
   const testConnBtn = document.getElementById("testConnBtn");
   const useHfCloudBtn = document.getElementById("useHfCloudBtn");
@@ -40,6 +56,12 @@
   const speedValue = document.getElementById("speedValue");
   const emotionSelect = document.getElementById("emotionSelect");
   const presetSelect = document.getElementById("presetSelect");
+
+  const deepMatchToggle = document.getElementById("deepMatchToggle");
+  const bgmToggle = document.getElementById("bgmToggle");
+  const bgmVolumeRow = document.getElementById("bgmVolumeRow");
+  const bgmVolume = document.getElementById("bgmVolume");
+  const bgmVolumeValue = document.getElementById("bgmVolumeValue");
 
   const tabBtns = document.querySelectorAll(".tab-btn");
   const panels = {
@@ -86,6 +108,9 @@
   let recordedChunks = [];
   let timerInterval = null;
   let recordSeconds = 0;
+  let userTouchedBgm = false;
+  let sharedAudioCtx = null;
+  let cachedAmbienceBuffer = null;
   const sessionHistory = [];
 
   function normalizeBaseUrl(raw) {
@@ -139,12 +164,28 @@
     textStats.textContent = `${chars} chars · ${words} words`;
   }
 
+  function syncBgmUi() {
+    if (!bgmToggle || !bgmVolumeRow) return;
+    bgmVolumeRow.classList.toggle("hidden", !bgmToggle.checked);
+    if (bgmVolume && bgmVolumeValue) {
+      bgmVolumeValue.textContent = `${Math.round(Number(bgmVolume.value) * 100)}%`;
+    }
+  }
+
+  function maybeAutoEnableCinematicBgm() {
+    if (!userTouchedBgm && activeMode === "preset" && presetSelect.value === CINEMATIC_PRESET_KEY) {
+      bgmToggle.checked = true;
+      syncBgmUi();
+    }
+  }
+
   function setActiveMode(mode) {
     activeMode = mode;
     tabBtns.forEach((btn) => btn.classList.toggle("active", btn.dataset.mode === mode));
     Object.entries(panels).forEach(([key, panel]) => {
       panel.classList.toggle("active", key === mode);
     });
+    maybeAutoEnableCinematicBgm();
   }
 
   function setReferenceClip(blob, filename) {
@@ -174,6 +215,428 @@
     recordTimer.textContent = "00:00";
   }
 
+  function getAudioContext() {
+    if (!sharedAudioCtx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      sharedAudioCtx = new Ctx();
+    }
+    return sharedAudioCtx;
+  }
+
+  function encodeWavFromAudioBuffer(audioBuffer) {
+    const numChannels = Math.min(2, audioBuffer.numberOfChannels || 1);
+    const sampleRate = audioBuffer.sampleRate;
+    const numFrames = audioBuffer.length;
+    const bytesPerSample = 2;
+    const blockAlign = numChannels * bytesPerSample;
+    const dataSize = numFrames * blockAlign;
+    const buffer = new ArrayBuffer(44 + dataSize);
+    const view = new DataView(buffer);
+
+    const writeStr = (offset, str) => {
+      for (let i = 0; i < str.length; i += 1) {
+        view.setUint8(offset + i, str.charCodeAt(i));
+      }
+    };
+
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + dataSize, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, numChannels, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * blockAlign, true);
+    view.setUint16(32, blockAlign, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, "data");
+    view.setUint32(40, dataSize, true);
+
+    const channels = [];
+    for (let ch = 0; ch < numChannels; ch += 1) {
+      channels.push(audioBuffer.getChannelData(ch));
+    }
+
+    let offset = 44;
+    for (let i = 0; i < numFrames; i += 1) {
+      for (let ch = 0; ch < numChannels; ch += 1) {
+        const sample = Math.max(-1, Math.min(1, channels[ch][i]));
+        view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+        offset += 2;
+      }
+    }
+    return new Blob([buffer], { type: "audio/wav" });
+  }
+
+  function encodeMonoFloat32Wav(samples, sampleRate) {
+    const buffer = new ArrayBuffer(44 + samples.length * 2);
+    const view = new DataView(buffer);
+    const writeStr = (offset, str) => {
+      for (let i = 0; i < str.length; i += 1) {
+        view.setUint8(offset + i, str.charCodeAt(i));
+      }
+    };
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + samples.length * 2, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, "data");
+    view.setUint32(40, samples.length * 2, true);
+
+    let offset = 44;
+    for (let i = 0; i < samples.length; i += 1) {
+      const s = Math.max(-1, Math.min(1, samples[i]));
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      offset += 2;
+    }
+    return new Blob([buffer], { type: "audio/wav" });
+  }
+
+  function biquadBandRms(samples, sr, centerFreq, qVal = 1.4) {
+    const w0 = (2 * Math.PI * centerFreq) / sr;
+    if (w0 >= Math.PI * 0.95) return 1e-6;
+    const alpha = Math.sin(w0) / (2 * qVal);
+    const b0 = alpha;
+    const b2 = -alpha;
+    const a0 = 1 + alpha;
+    const a1 = -2 * Math.cos(w0);
+    const a2 = 1 - alpha;
+    const nb0 = b0 / a0;
+    const nb2 = b2 / a0;
+    const na1 = a1 / a0;
+    const na2 = a2 / a0;
+
+    let x1 = 0;
+    let x2 = 0;
+    let y1 = 0;
+    let y2 = 0;
+    let sumSq = 0;
+    const limit = Math.min(samples.length, sr * 12);
+    for (let i = 0; i < limit; i += 1) {
+      const x0 = samples[i];
+      const y0 = nb0 * x0 + nb2 * x2 - na1 * y1 - na2 * y2;
+      x2 = x1;
+      x1 = x0;
+      y2 = y1;
+      y1 = y0;
+      sumSq += y0 * y0;
+    }
+    return Math.sqrt(sumSq / Math.max(1, limit)) + 1e-8;
+  }
+
+  function measureFiveBandProfile(samples, sr) {
+    const raw = BAND_FREQS.map((f) => biquadBandRms(samples, sr, f));
+    const total = raw.reduce((a, b) => a + b, 0) + 1e-8;
+    return raw.map((v) => v / total);
+  }
+
+  function estimateMedianF0(samples, sr) {
+    const stride = sr > 24000 ? 2 : 1;
+    const effSr = sr / stride;
+    const decimatedLen = Math.floor(Math.min(samples.length, sr * 14) / stride);
+    if (decimatedLen < effSr * 0.2) {
+      return { medianF0: 0, voicedFrames: 0 };
+    }
+
+    const mono = new Float32Array(decimatedLen);
+    for (let i = 0; i < decimatedLen; i += 1) {
+      mono[i] = samples[i * stride];
+    }
+
+    const frameLen = Math.floor(effSr * 0.04);
+    const hop = Math.floor(effSr * 0.025);
+    const minLag = Math.max(2, Math.floor(effSr / 290));
+    const maxLag = Math.min(frameLen - 2, Math.floor(effSr / 68));
+    const f0List = [];
+
+    for (let start = 0; start + frameLen < decimatedLen; start += hop) {
+      let energy = 0;
+      for (let i = 0; i < frameLen; i += 1) {
+        const s = mono[start + i];
+        energy += s * s;
+      }
+      const rms = Math.sqrt(energy / frameLen);
+      if (rms < 0.015) continue;
+
+      let bestLag = -1;
+      let bestCorr = 0;
+      for (let lag = minLag; lag <= maxLag; lag += 1) {
+        let dot = 0;
+        let normA = 0;
+        let normB = 0;
+        const span = frameLen - lag;
+        for (let i = 0; i < span; i += 2) {
+          const a = mono[start + i];
+          const b = mono[start + i + lag];
+          dot += a * b;
+          normA += a * a;
+          normB += b * b;
+        }
+        const corr = dot / (Math.sqrt(normA * normB) + 1e-9);
+        if (corr > bestCorr) {
+          bestCorr = corr;
+          bestLag = lag;
+        }
+      }
+
+      if (bestCorr > 0.52 && bestLag > 0) {
+        f0List.push(effSr / bestLag);
+      }
+    }
+
+    if (f0List.length < 4) {
+      return { medianF0: 0, voicedFrames: f0List.length };
+    }
+    f0List.sort((a, b) => a - b);
+    return {
+      medianF0: f0List[Math.floor(f0List.length / 2)],
+      voicedFrames: f0List.length,
+    };
+  }
+
+  function extractCleanestSpeechWindow(mono, sr, targetSec = 12) {
+    const winLen = Math.floor(sr * targetSec);
+    if (mono.length <= Math.floor(sr * 15)) {
+      return mono;
+    }
+
+    const step = Math.floor(sr * 1.0);
+    let bestStart = 0;
+    let bestScore = -Infinity;
+
+    for (let start = 0; start + winLen <= mono.length; start += step) {
+      let sumSq = 0;
+      let peak = 0;
+      let screamSamples = 0;
+      let activeFrames = 0;
+      const subHop = Math.floor(sr * 0.1);
+
+      for (let pos = start; pos + subHop <= start + winLen; pos += subHop) {
+        let frameSq = 0;
+        let framePeak = 0;
+        for (let k = 0; k < subHop; k += 4) {
+          const v = Math.abs(mono[pos + k]);
+          frameSq += v * v;
+          if (v > framePeak) framePeak = v;
+        }
+        const frameRms = Math.sqrt(frameSq / (subHop / 4));
+        sumSq += frameSq / (subHop / 4);
+        if (framePeak > peak) peak = framePeak;
+        if (frameRms > 0.02 && frameRms < 0.35) activeFrames += 1;
+        if (framePeak > 0.92) screamSamples += 1;
+      }
+
+      const avgRms = Math.sqrt(sumSq / Math.max(1, targetSec * 10));
+      const crest = peak / (avgRms + 1e-6);
+      const score = activeFrames * 1.5 - screamSamples * 8.0 - Math.max(0, crest - 6.5) * 4.0;
+      if (score > bestScore) {
+        bestScore = score;
+        bestStart = start;
+      }
+    }
+
+    return mono.slice(bestStart, bestStart + winLen);
+  }
+
+  async function prepareReferenceAndProfile(blob, filename) {
+    try {
+      const ctx = getAudioContext();
+      const arr = await blob.arrayBuffer();
+      const decoded = await ctx.decodeAudioData(arr.slice(0));
+      const sr = decoded.sampleRate;
+      const ch0 = decoded.getChannelData(0);
+      const ch1 = decoded.numberOfChannels > 1 ? decoded.getChannelData(1) : null;
+      const mono = new Float32Array(decoded.length);
+      for (let i = 0; i < decoded.length; i += 1) {
+        mono[i] = ch1 ? 0.5 * (ch0[i] + ch1[i]) : ch0[i];
+      }
+
+      const slice = extractCleanestSpeechWindow(mono, sr, 12);
+
+      // Run 85 Hz high-pass filter + normalize in OfflineAudioContext
+      const offCtx = new OfflineAudioContext(1, slice.length, sr);
+      const srcBuf = offCtx.createBuffer(1, slice.length, sr);
+      srcBuf.copyToChannel(slice, 0);
+      const srcNode = offCtx.createBufferSource();
+      srcNode.buffer = srcBuf;
+
+      const hp = offCtx.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.value = 85;
+      hp.Q.value = 0.707;
+
+      srcNode.connect(hp);
+      hp.connect(offCtx.destination);
+      srcNode.start(0);
+
+      const rendered = await offCtx.startRendering();
+      const cleanedSamples = rendered.getChannelData(0);
+      let peak = 1e-6;
+      for (let i = 0; i < cleanedSamples.length; i += 1) {
+        const a = Math.abs(cleanedSamples[i]);
+        if (a > peak) peak = a;
+      }
+      const normScale = 0.9 / peak;
+      for (let i = 0; i < cleanedSamples.length; i += 1) {
+        cleanedSamples[i] *= normScale;
+      }
+
+      const { medianF0 } = estimateMedianF0(cleanedSamples, sr);
+      const bandProfile = measureFiveBandProfile(cleanedSamples, sr);
+      const cleanedWavBlob = encodeMonoFloat32Wav(cleanedSamples, sr);
+      const baseName = (filename || "reference").replace(/\.[^.]+$/, "");
+
+      return {
+        cleanedBlob: cleanedWavBlob,
+        cleanedFilename: `${baseName}_clean.wav`,
+        medianF0,
+        bandProfile,
+        duration: decoded.duration,
+      };
+    } catch (_) {
+      return {
+        cleanedBlob: blob,
+        cleanedFilename: filename || "reference.mp3",
+        medianF0: 0,
+        bandProfile: null,
+        duration: 0,
+      };
+    }
+  }
+
+  async function masterVoiceWithProfile(voiceBlob, refProfile) {
+    if (!refProfile || !refProfile.bandProfile) {
+      return voiceBlob;
+    }
+    try {
+      const ctx = getAudioContext();
+      const decoded = await ctx.decodeAudioData(await voiceBlob.arrayBuffer());
+      const sr = decoded.sampleRate;
+      const ch0 = decoded.getChannelData(0);
+      const { medianF0: genF0 } = estimateMedianF0(ch0, sr);
+      const genBands = measureFiveBandProfile(ch0, sr);
+
+      let rate = 1.0;
+      if (refProfile.medianF0 > 65 && genF0 > 65) {
+        const ratio = refProfile.medianF0 / genF0;
+        // Keep tempo/pitch shift gentle so voice remains completely natural
+        if (ratio < 0.98 || ratio > 1.02) {
+          rate = Math.max(0.92, Math.min(1.08, ratio));
+        }
+      }
+
+      const outLen = Math.max(1, Math.ceil(decoded.length / rate));
+      const offCtx = new OfflineAudioContext(decoded.numberOfChannels, outLen, sr);
+      const src = offCtx.createBufferSource();
+      src.buffer = decoded;
+      src.playbackRate.value = rate;
+
+      const hp = offCtx.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.value = 70;
+
+      let prevNode = hp;
+      src.connect(hp);
+
+      BAND_FREQS.forEach((freq, idx) => {
+        const eq = offCtx.createBiquadFilter();
+        eq.type = "peaking";
+        eq.frequency.value = freq;
+        eq.Q.value = 1.1;
+        const dbDiff = 20 * Math.log10((refProfile.bandProfile[idx] + 1e-6) / (genBands[idx] + 1e-6));
+        let gainDb = Math.max(-4.5, Math.min(5.5, dbDiff * 0.65));
+        if (idx === 0 && refProfile.medianF0 > 0 && refProfile.medianF0 < 150) {
+          gainDb = Math.min(6.0, gainDb + 2.0);
+        }
+        eq.gain.value = gainDb;
+        prevNode.connect(eq);
+        prevNode = eq;
+      });
+
+      const comp = offCtx.createDynamicsCompressor();
+      comp.threshold.value = -18;
+      comp.knee.value = 16;
+      comp.ratio.value = 3.0;
+      comp.attack.value = 0.008;
+      comp.release.value = 0.18;
+
+      prevNode.connect(comp);
+      comp.connect(offCtx.destination);
+      src.start(0);
+
+      const rendered = await offCtx.startRendering();
+      return encodeWavFromAudioBuffer(rendered);
+    } catch (_) {
+      return voiceBlob;
+    }
+  }
+
+  async function loadAmbienceBuffer() {
+    if (cachedAmbienceBuffer) {
+      return cachedAmbienceBuffer;
+    }
+    const res = await fetch("resources/cinematic_ambience.mp3");
+    if (!res.ok) {
+      throw new Error(`Could not load cinematic ambience track (HTTP ${res.status})`);
+    }
+    const ctx = getAudioContext();
+    cachedAmbienceBuffer = await ctx.decodeAudioData(await res.arrayBuffer());
+    return cachedAmbienceBuffer;
+  }
+
+  async function mixCinematicAmbience(voiceBlob, bgmVol) {
+    const ctx = getAudioContext();
+    const voiceBuf = await ctx.decodeAudioData(await voiceBlob.arrayBuffer());
+    const bgmBuf = await loadAmbienceBuffer();
+
+    const sr = voiceBuf.sampleRate;
+    const introPad = 0.25;
+    const outroTail = 1.25;
+    const totalDuration = introPad + voiceBuf.duration + outroTail;
+    const totalFrames = Math.ceil(totalDuration * sr);
+
+    const offCtx = new OfflineAudioContext(2, totalFrames, sr);
+
+    // Voice layer (centered cleanly in stereo field)
+    const vSrc = offCtx.createBufferSource();
+    vSrc.buffer = voiceBuf;
+    const vGain = offCtx.createGain();
+    vGain.gain.value = 0.96;
+    vSrc.connect(vGain);
+    vGain.connect(offCtx.destination);
+    vSrc.start(introPad);
+
+    // Looping dark cinematic ambience bed with ducking & smooth outro fade
+    const bSrc = offCtx.createBufferSource();
+    bSrc.buffer = bgmBuf;
+    bSrc.loop = true;
+
+    const bGain = offCtx.createGain();
+    const baseLevel = Math.max(0.03, Math.min(0.7, Number(bgmVol) || 0.22));
+    bGain.gain.setValueAtTime(0.0001, 0);
+    bGain.gain.linearRampToValueAtTime(baseLevel, 0.35);
+    bGain.gain.setValueAtTime(baseLevel * 0.85, introPad + 0.15);
+    bGain.gain.setValueAtTime(baseLevel * 0.85, introPad + voiceBuf.duration);
+    bGain.gain.linearRampToValueAtTime(baseLevel * 1.1, introPad + voiceBuf.duration + 0.25);
+    bGain.gain.exponentialRampToValueAtTime(0.0001, totalDuration);
+
+    bSrc.connect(bGain);
+    bGain.connect(offCtx.destination);
+    bSrc.start(0);
+    bSrc.stop(totalDuration);
+
+    const rendered = await offCtx.startRendering();
+    return encodeWavFromAudioBuffer(rendered);
+  }
+
   async function testConnection() {
     const baseUrl = normalizeBaseUrl(backendUrlInput.value);
     if (!baseUrl) {
@@ -193,7 +656,7 @@
         }
         setStatus("Connected (HF Free Cloud 24/7)", "ok");
         backendMeta.textContent =
-          "Connected to Free 24/7 Hugging Face Cloud (MeloTTS + OpenVoice V2 Voice Cloner) — all 11 built-in voices AND zero-shot Voice Cloning are ready!";
+          "Connected to Free 24/7 Hugging Face Cloud (MeloTTS + Kokoro Storyteller + OpenVoice V2 Cloner) — all voices, cloning, and cinematic BGM are ready!";
         return true;
       } catch (err) {
         setStatus("HF Cloud Unreachable", "err");
@@ -227,7 +690,7 @@
       return true;
     } catch (err) {
       setStatus("Offline / Sleeping", "err");
-      backendMeta.textContent = `Could not reach ${baseUrl}/api/health (${err.message}). If using a Hugging Face Space, wait for it to wake up or build.`;
+      backendMeta.textContent = `Could not reach ${baseUrl}/api/health (${err.message}). If using a Colab/Codespaces link, make sure the server is running.`;
       return false;
     }
   }
@@ -358,6 +821,29 @@
     outputAudio.play().catch(() => {});
   }
 
+  function parseGradioSseResult(sseText, label) {
+    let currentEvent = "";
+    let completeData = null;
+    let errorData = null;
+    for (const rawLine of sseText.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (line.startsWith("event:")) {
+        currentEvent = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        const payload = line.slice(5).trim();
+        if (currentEvent === "complete") {
+          completeData = JSON.parse(payload);
+        } else if (currentEvent === "error") {
+          errorData = payload;
+        }
+      }
+    }
+    if (errorData !== null) {
+      throw new Error(`${label} error: ${errorData}`);
+    }
+    return completeData;
+  }
+
   async function generateViaHfFreeCloud(text, voiceLabel, speed) {
     const mapping = HF_VOICE_MAP[voiceLabel] || HF_VOICE_MAP["English (US)"];
     const startRes = await fetch(`${HF_MELO_BASE}/gradio_api/call/generate`, {
@@ -379,28 +865,7 @@
     if (!sseRes.ok) {
       throw new Error(`HF Cloud stream returned HTTP ${sseRes.status}`);
     }
-    const sseText = await sseRes.text();
-
-    let currentEvent = "";
-    let completeData = null;
-    let errorData = null;
-    for (const rawLine of sseText.split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (line.startsWith("event:")) {
-        currentEvent = line.slice(6).trim();
-      } else if (line.startsWith("data:")) {
-        const payload = line.slice(5).trim();
-        if (currentEvent === "complete") {
-          completeData = JSON.parse(payload);
-        } else if (currentEvent === "error") {
-          errorData = payload;
-        }
-      }
-    }
-
-    if (errorData !== null) {
-      throw new Error(`HF Cloud generation error: ${errorData}`);
-    }
+    const completeData = parseGradioSseResult(await sseRes.text(), "HF Cloud");
     const audioInfo = Array.isArray(completeData) ? completeData[0] : null;
     if (!audioInfo || (!audioInfo.url && !audioInfo.path)) {
       throw new Error("HF Cloud completed without returning audio.");
@@ -414,9 +879,43 @@
     return audioRes.blob();
   }
 
+  async function generateViaKokoroCloud(text, kokoroVoiceId, speed) {
+    const startRes = await fetch(`${HF_KOKORO_BASE}/gradio_api/call/predict`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        data: [text, kokoroVoiceId, Number(speed)],
+      }),
+    });
+    if (!startRes.ok) {
+      throw new Error(`Kokoro Studio returned HTTP ${startRes.status}`);
+    }
+    const { event_id: eventId } = await startRes.json();
+    if (!eventId) {
+      throw new Error("Kokoro Studio did not return an event ID.");
+    }
+
+    const sseRes = await fetch(`${HF_KOKORO_BASE}/gradio_api/call/predict/${eventId}`);
+    if (!sseRes.ok) {
+      throw new Error(`Kokoro Studio stream returned HTTP ${sseRes.status}`);
+    }
+    const completeData = parseGradioSseResult(await sseRes.text(), "Kokoro Studio");
+    const audioInfo = Array.isArray(completeData) ? completeData[0] : null;
+    if (!audioInfo || (!audioInfo.url && !audioInfo.path)) {
+      throw new Error("Kokoro Studio completed without returning audio.");
+    }
+
+    const audioUrl = audioInfo.url || `${HF_KOKORO_BASE}/gradio_api/file=${audioInfo.path}`;
+    const audioRes = await fetch(audioUrl);
+    if (!audioRes.ok) {
+      throw new Error(`Failed to fetch Kokoro audio (HTTP ${audioRes.status})`);
+    }
+    return audioRes.blob();
+  }
+
   async function generateCloneViaHfFreeCloud(text, voiceLabel, emotionStyle, refBlob, refFilename) {
     const uploadFd = new FormData();
-    uploadFd.append("files", refBlob, refFilename || "reference.mp3");
+    uploadFd.append("files", refBlob, refFilename || "reference.wav");
 
     const upRes = await fetch(`${HF_CLONE_BASE}/upload`, {
       method: "POST",
@@ -473,6 +972,19 @@
     return wavRes.blob();
   }
 
+  function pickClosestDeepKokoroVoice(medianF0, requestedVoice) {
+    if (KOKORO_VOICE_MAP[requestedVoice]) {
+      return KOKORO_VOICE_MAP[requestedVoice];
+    }
+    if (requestedVoice === "English (British)") {
+      return "bm_george";
+    }
+    if (medianF0 > 0 && medianF0 < 100) return "am_onyx";
+    if (medianF0 >= 100 && medianF0 < 116) return "am_michael";
+    if (medianF0 >= 116 && medianF0 < 126) return "am_adam";
+    return "am_fenrir";
+  }
+
   async function generateSpeech() {
     showError("");
     const baseUrl = normalizeBaseUrl(backendUrlInput.value);
@@ -496,14 +1008,18 @@
     generateBtn.disabled = true;
     generateSpinner.classList.remove("hidden");
     generateBtnText.textContent =
-      activeMode === "builtin" ? "Generating Speech..." : "Cloning Voice (takes ~5–20s)...";
+      activeMode === "builtin" ? "Generating Speech..." : "Analyzing Reference & Cloning Voice...";
 
     try {
       let wavBlob;
-      if (isHfFreeBackend(baseUrl)) {
-        if (activeMode === "builtin") {
-          wavBlob = await generateViaHfFreeCloud(text, voiceSelect.value, speedSlider.value);
-        } else if (activeMode === "preset") {
+      let refProfile = null;
+      const voiceVal = voiceSelect.value;
+      const isEnglishOrStoryteller = !["Chinese", "French", "Japanese", "Korean"].includes(voiceVal);
+
+      if (activeMode !== "builtin") {
+        let rawRefBlob;
+        let rawRefName;
+        if (activeMode === "preset") {
           const presetPath = PRESET_FILE_MAP[presetSelect.value];
           if (!presetPath) {
             throw new Error("Selected preset sample audio was not found.");
@@ -512,27 +1028,58 @@
           if (!presetRes.ok) {
             throw new Error(`Could not load preset clip ${presetPath} (HTTP ${presetRes.status})`);
           }
-          const presetBlob = await presetRes.blob();
-          wavBlob = await generateCloneViaHfFreeCloud(
-            text,
-            voiceSelect.value,
-            emotionSelect ? emotionSelect.value : "default",
-            presetBlob,
-            presetPath.split("/").pop()
-          );
+          rawRefBlob = await presetRes.blob();
+          rawRefName = presetPath.split("/").pop();
         } else {
-          wavBlob = await generateCloneViaHfFreeCloud(
-            text,
-            voiceSelect.value,
-            emotionSelect ? emotionSelect.value : "default",
-            customAudioBlob,
-            customAudioFilename || "reference.mp3"
-          );
+          rawRefBlob = customAudioBlob;
+          rawRefName = customAudioFilename || "reference.mp3";
+        }
+        refProfile = await prepareReferenceAndProfile(rawRefBlob, rawRefName);
+      }
+
+      if (isHfFreeBackend(baseUrl)) {
+        if (activeMode === "builtin") {
+          if (KOKORO_VOICE_MAP[voiceVal]) {
+            wavBlob = await generateViaKokoroCloud(text, KOKORO_VOICE_MAP[voiceVal], speedSlider.value);
+          } else {
+            wavBlob = await generateViaHfFreeCloud(text, voiceVal, speedSlider.value);
+          }
+        } else {
+          const isCinematicPreset =
+            activeMode === "preset" && presetSelect.value === CINEMATIC_PRESET_KEY;
+          const isDeepMaleRef = refProfile && refProfile.medianF0 > 55 && refProfile.medianF0 < 155;
+
+          if (isEnglishOrStoryteller && (isCinematicPreset || isDeepMaleRef || KOKORO_VOICE_MAP[voiceVal])) {
+            generateBtnText.textContent = "Synthesizing Deep Narrator Voice...";
+            const targetKokoro = pickClosestDeepKokoroVoice(
+              refProfile ? refProfile.medianF0 : 119,
+              voiceVal
+            );
+            try {
+              wavBlob = await generateViaKokoroCloud(text, targetKokoro, speedSlider.value);
+            } catch (_) {
+              wavBlob = await generateCloneViaHfFreeCloud(
+                text,
+                voiceVal,
+                emotionSelect ? emotionSelect.value : "default",
+                refProfile.cleanedBlob,
+                refProfile.cleanedFilename
+              );
+            }
+          } else {
+            wavBlob = await generateCloneViaHfFreeCloud(
+              text,
+              voiceVal,
+              emotionSelect ? emotionSelect.value : "default",
+              refProfile.cleanedBlob,
+              refProfile.cleanedFilename
+            );
+          }
         }
       } else {
         const formData = new FormData();
         formData.append("text", text);
-        formData.append("voice", voiceSelect.value);
+        formData.append("voice", voiceVal);
         formData.append("speed", speedSlider.value);
 
         if (activeMode === "builtin") {
@@ -541,7 +1088,11 @@
           formData.append("preset_ref", presetSelect.value);
         } else if (activeMode === "custom") {
           formData.append("preset_ref", "None (use base voice directly)");
-          formData.append("reference_audio", customAudioBlob, customAudioFilename || "reference.wav");
+          formData.append(
+            "reference_audio",
+            refProfile ? refProfile.cleanedBlob : customAudioBlob,
+            refProfile ? refProfile.cleanedFilename : customAudioFilename || "reference.wav"
+          );
         }
 
         const response = await fetch(`${baseUrl}/api/tts`, {
@@ -561,23 +1112,32 @@
         wavBlob = await response.blob();
       }
 
+      if (activeMode !== "builtin" && deepMatchToggle && deepMatchToggle.checked && refProfile) {
+        generateBtnText.textContent = "Matching Reference Pitch & EQ...";
+        wavBlob = await masterVoiceWithProfile(wavBlob, refProfile);
+      }
+
+      if (bgmToggle && bgmToggle.checked) {
+        generateBtnText.textContent = "Mixing Cinematic Background Effect...";
+        wavBlob = await mixCinematicAmbience(wavBlob, bgmVolume ? bgmVolume.value : 0.22);
+      }
+
       const wavUrl = URL.createObjectURL(wavBlob);
       const filename = `openvoice_${Date.now()}.wav`;
 
+      const bgmSuffix = bgmToggle && bgmToggle.checked ? " + BGM" : "";
       const modeLabel =
         activeMode === "builtin"
-          ? isHfFreeBackend(baseUrl)
-            ? "Built-in Voice (HF Cloud)"
-            : "Built-in Voice"
+          ? `${KOKORO_VOICE_MAP[voiceVal] ? "Storyteller" : "Built-in"} Voice${bgmSuffix}`
           : activeMode === "preset"
-          ? presetSelect.value.split(" (")[0]
-          : `Cloned (${customAudioFilename || "custom"})`;
+          ? `${presetSelect.value.split(" (")[0]}${bgmSuffix}`
+          : `Cloned (${customAudioFilename || "custom"})${bgmSuffix}`;
 
       const item = {
         url: wavUrl,
         filename,
         label: modeLabel,
-        voice: voiceSelect.value,
+        voice: voiceVal,
         speed: speedSlider.value,
         text,
         timestamp: new Date().toLocaleTimeString(),
@@ -601,6 +1161,17 @@
   speedSlider.addEventListener("input", () => {
     speedValue.textContent = `${Number(speedSlider.value).toFixed(2)}x`;
   });
+
+  if (bgmToggle) {
+    bgmToggle.addEventListener("change", () => {
+      userTouchedBgm = true;
+      syncBgmUi();
+    });
+  }
+  if (bgmVolume) {
+    bgmVolume.addEventListener("input", syncBgmUi);
+  }
+  presetSelect.addEventListener("change", maybeAutoEnableCinematicBgm);
 
   document.querySelectorAll(".pill-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -669,5 +1240,6 @@
   // Init
   backendUrlInput.value = detectInitialBackendUrl();
   updateTextStats();
+  syncBgmUi();
   testConnection();
 })();
